@@ -239,7 +239,7 @@ spec:
           - name: name
             value: prefetch-dependencies-oci-ta
           - name: bundle
-            value: quay.io/konflux-ci/tekton-catalog/task-prefetch-dependencies-oci-ta:0.12.1@sha256:a9e4f358e1d38569c960bdc1501b6599b0cb22ac1a674797c77ed20de418233f
+            value: quay.io/konflux-ci/tekton-catalog/task-prefetch-dependencies-oci-ta:0.11.2@sha256:aaa349c0f07c4f336f59862c72bbbd9babeda8b19a48866588ed22c2436519fd
           - name: kind
             value: task
         resolver: bundles
