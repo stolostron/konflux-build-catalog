@@ -305,12 +305,12 @@ spec:
           workspace: git-auth
         - name: netrc
           workspace: netrc
-    - matrix:
+    - name: build-images
+      matrix:
         params:
           - name: PLATFORM
             value:
               - $(params.build-platforms)
-      name: build-images
       params:
         - name: IMAGE
           value: $(params.output-image)

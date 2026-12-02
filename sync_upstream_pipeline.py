@@ -121,15 +121,19 @@ def load_map(path: Path) -> tuple[Dict[str, List[str]], List[str], List[str]]:
 
 
 def fetch_upstream(pipeline: str) -> Dict[str, Any]:
+    git_repo = ""
+
+    if pipeline.startswith("docker-build"):
+        git_repo = "container-build-catalog"
+    elif pipeline.startswith("fbc"):
+        git_repo = "konflux-operator-tasks"
+    else:
+        raise ValueError(f"Unknown pipeline: {pipeline}")
+
     url = (
-        "https://raw.githubusercontent.com/konflux-ci/build-definitions/"
+        f"https://raw.githubusercontent.com/konflux-ci/{git_repo}/"
         f"refs/heads/main/pipelines/{pipeline}/{pipeline}.yaml"
     )
-    if pipeline.startswith("docker-build"):
-        url = (
-            "https://raw.githubusercontent.com/konflux-ci/container-build-catalog/"
-            f"refs/heads/main/pipelines/{pipeline}/{pipeline}.yaml"
-        )
     ua = "konflux-build-catalog-sync"
     req = urllib.request.Request(url, headers={"User-Agent": ua})
     try:
