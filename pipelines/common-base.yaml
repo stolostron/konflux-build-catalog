@@ -5,7 +5,6 @@ metadata:
 spec:
   description: |
     This pipeline is ideal for building multi-arch container images from a Containerfile while maintaining trust after pipeline customization.
-
     _Uses `buildah` to create a multi-platform container image leveraging [trusted artifacts](https://konflux-ci.dev/architecture/ADR/0036-trusted-artifacts.html). It also optionally creates a source image and runs some build-time tests. This pipeline requires that the [multi platform controller](https://github.com/konflux-ci/multi-platform-controller) is deployed and configured on your Konflux instance. Information is shared between tasks using OCI artifacts instead of PVCs. EC will pass the [`trusted_task.trusted`](https://enterprisecontract.dev/docs/ec-policies/release_policy.html#trusted_task__trusted) policy as long as all data used to build the artifact is generated from trusted tasks.
     This pipeline is pushed as a Tekton bundle to [quay.io](https://quay.io/repository/konflux-ci/tekton-catalog/pipeline-docker-build-multi-platform-oci-ta?tab=tags)_
   params:
@@ -378,12 +377,7 @@ spec:
           operator: in
           values:
             - 'false'
-    - matrix:
-        params:
-          - name: image-platform
-            value:
-              - $(params.build-platforms)
-      name: roxctl-scan
+    - name: roxctl-scan
       params:
         - name: image-digest
           value: $(tasks.build-image-index.results.IMAGE_DIGEST)
@@ -397,6 +391,26 @@ spec:
             value: roxctl-scan
           - name: bundle
             value: quay.io/konflux-ci/tekton-catalog/task-roxctl-scan:0.2@sha256:35ac967f28a43abf819139a01e4dd9938a4fb73141d5fa9315535b6a223b9590
+          - name: kind
+            value: task
+        resolver: bundles
+      when:
+        - input: $(params.skip-checks)
+          operator: in
+          values:
+            - 'false'
+    - name: fixed-rhsa-check
+      runAfter:
+        - roxctl-scan
+      params:
+        - name: rhsas-found
+          value: $(tasks.roxctl-scan.results.ACS_RHSAS)
+      taskRef:
+        params:
+          - name: name
+            value: fixed-rhsa-check
+          - name: bundle
+            value: quay.io/konflux-ci/tekton-catalog/task-fixed-rhsa-check:0.1@sha256:aa8b27c3e9c324efa5473f6f302d0589a596d48ce7a1df4be3378a881e8d9ac0
           - name: kind
             value: task
         resolver: bundles

@@ -16,8 +16,9 @@ Sync local Tekton Pipeline YAML files from the konflux-ci org.
   merge `when` arrays (upstream order; match clauses by
   `cel` or `input`+`operator`; fill empty upstream fields from repo; append
   repo-only clauses); keep
-  allowlisted custom tasks; drop other local-only tasks; inject upstream-only
-  tasks.
+  allowlisted custom tasks (if an upstream task name is also in `custom-tasks`,
+  skip the upstream task and keep the local one unchanged); drop other
+  local-only tasks; inject upstream-only tasks.
 - After merge, drop `spec.params` entries whose `name` never appears as
   `$(params.<name>)` anywhere in the merged pipeline (including other params).
 - Output uses ruamel.yaml round-trip. Any scalar value containing a newline is
@@ -488,8 +489,9 @@ def sync_task_list(
 ) -> List[Dict[str, Any]]:
     """
     Build merged task list: strict upstream order for upstream-defined names,
-    merged fields (taskRef from local); insert allowlisted custom-only tasks at
-    positions implied by local order.
+    merged fields (taskRef from local). Names in custom-tasks are not taken
+    from upstream; the local task is kept unchanged. Insert those custom tasks
+    at positions implied by local order.
     """
     local_tasks = local_tasks or []
     upstream_tasks = upstream_tasks or []
@@ -499,17 +501,16 @@ def sync_task_list(
 
     result: List[Dict[str, Any]] = []
     for name in up_order:
-        if name in ignore_set:
+        if name in ignore_set or name in custom_allowed:
             continue
         result.append(merge_task_entry(up_by[name], loc_by.get(name), ignore_set))
 
     custom_only: List[tuple[str, Dict[str, Any]]] = []
     for t in local_tasks:
         n = t.get("name")
-        if not n or n in up_by:
+        if not n or n not in custom_allowed:
             continue
-        if n in custom_allowed:
-            custom_only.append((n, copy.deepcopy(t)))
+        custom_only.append((n, copy.deepcopy(t)))
 
     for n, task_copy in custom_only:
         idx = next(
@@ -523,7 +524,9 @@ def sync_task_list(
             pn = local_tasks[j].get("name")
             if not pn:
                 continue
-            if pn in up_by or pn in {c[0] for c in custom_only}:
+            if (pn in up_by and pn not in custom_allowed) or pn in {
+                c[0] for c in custom_only
+            }:
                 pred = pn
                 break
         if pred is None:
