@@ -13,6 +13,7 @@ ignore-list:
   - CACHI2_ARTIFACT
 custom-tasks:
   - fetch-product-metadata
+  - fips-check
   - slack-webhook-notification
   - roxctl-scan
   - fixed-rhsa-check

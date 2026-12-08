@@ -47,7 +47,7 @@ for dir in "${task_dir}"/*; do
     exit 1
   fi
 
-  latest_version_tag=$(skopeo list-tags "docker://${image_repo}" | yq '.Tags[]' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort --version-sort | tail -n 1 || true)
+  latest_version_tag=$(skopeo list-tags "docker://${image_repo}" | yq '.Tags[]' | grep -E '^v?[0-9]+\.[0-9]+\.[0-9]+$' | sort --version-sort | tail -n 1 || true)
 
   if [[ -z ${latest_version_tag} ]]; then
     echo "ERROR: failed to fetch latest version tag for ${image_repo}" >&2

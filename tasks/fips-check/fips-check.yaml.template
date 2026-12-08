@@ -1,0 +1,30 @@
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: fips-check
+spec:
+  description: >-
+    Run check-payload against the image to verify FIPS compliance.
+    (ref: https://github.com/openshift/check-payload)
+  params:
+    - name: image-digest
+      type: string
+    - name: image-url
+      type: string
+    - name: platform
+      type: string
+
+  stepTemplate:
+    image: quay.io/konflux-ci/konflux-test:v1.5.13@sha256:6084d99a034b3344e1a748a953b1af06ac470515db85846e82d57699e9cbf942
+
+  steps:
+    - name: check-payload
+      displayName: Verify FIPS compliance
+      env:
+        - name: IMAGE_URL
+          value: $(params.image-url)
+        - name: IMAGE_DIGEST
+          value: $(params.image-digest)
+        - name: PLATFORM
+          value: $(params.platform)
+      script: echo "unimplemented"; exit 1

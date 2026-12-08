@@ -122,6 +122,10 @@ spec:
       description: Check symlinks in the repo. If they're pointing outside of the repo, the build will fail.
       name: enable-symlink-check
       type: string
+    - default: "true"
+      description: Whether the FIPS check task is enabled
+      name: enable-fips-check
+      type: string
     - default: "false"
       description: Whether to send slack notification when the pipeline run failed
       name: send-slack-notification
@@ -398,6 +402,37 @@ spec:
           operator: in
           values:
             - 'false'
+    - name: fips-check
+      matrix:
+        params:
+          - name: platform
+            value:
+              - $(params.build-platforms)
+      params:
+        - name: image-digest
+          value: $(tasks.build-image-index.results.IMAGE_DIGEST)
+        - name: image-url
+          value: $(tasks.build-image-index.results.IMAGE_URL)
+      runAfter:
+        - build-image-index
+      taskRef:
+        params:
+          - name: url
+            value: https://github.com/stolostron/konflux-build-catalog.git
+          - name: revision
+            value: main
+          - name: pathInRepo
+            value: tasks/fips-check/fips-check.yaml
+        resolver: git
+      when:
+        - input: $(params.skip-checks)
+          operator: in
+          values:
+            - 'false'
+        - input: $(params.enable-fips-check)
+          operator: in
+          values:
+            - 'true'
     - name: roxctl-scan
       params:
         - name: image-digest
