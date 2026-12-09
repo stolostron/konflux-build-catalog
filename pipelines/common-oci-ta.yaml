@@ -8,43 +8,6 @@ spec:
 
     _Uses `buildah` to create a container image leveraging [trusted artifacts](https://konflux-ci.dev/architecture/ADR/0036-trusted-artifacts.html). It also optionally creates a source image and runs some build-time tests. Information is shared between tasks using OCI artifacts instead of PVCs. EC will pass the [`trusted_task.trusted`](https://enterprisecontract.dev/docs/ec-policies/release_policy.html#trusted_task__trusted) policy as long as all data used to build the artifact is generated from trusted tasks.
     This pipeline is pushed as a Tekton bundle to [quay.io](https://quay.io/repository/konflux-ci/tekton-catalog/pipeline-docker-build-oci-ta?tab=tags)_
-  finally:
-    - name: slack-webhook-notification
-      params:
-        - name: message
-          value: |
-            :bangbang: PipelineRun name: $(context.pipelineRun.name) id: $(context.pipelineRun.uid) failed:
-            - git source: $(params.git-url)/commit/$(params.revision)
-            - output image: $(params.output-image)
-            - see details: https://konflux-ui.apps.stone-prd-rh01.pg1f.p1.openshiftapps.com/ns/$(context.pipelineRun.namespace)/applications/$(params.konflux-application-name)/pipelineruns/$(context.pipelineRun.name)
-        - name: secret-name
-          value: $(params.slack-webhook-url-secret-name)
-        - name: key-name
-          value: $(params.slack-webhook-url-secret-key)
-        - name: user-ids
-          value:
-            - $(params.slack-member-id)
-        - name: group-ids
-          value:
-            - $(params.slack-group-id)
-      taskRef:
-        params:
-          - name: bundle
-            value: quay.io/konflux-ci/tekton-catalog/task-slack-webhook-notification:0.1@sha256:55fdfbe3b4a565aa58fc76d6209a3b69832f43373ee6e33555bb69423a8b9ceb
-          - name: name
-            value: slack-webhook-notification
-          - name: kind
-            value: Task
-        resolver: bundles
-      when:
-        - input: $(tasks.status)
-          operator: in
-          values:
-            - "Failed"
-        - input: $(params.send-slack-notification)
-          operator: in
-          values:
-            - "true"
   params:
     - description: Source Repository URL
       name: git-url
@@ -182,6 +145,11 @@ spec:
     - description: ""
       name: CHAINS-GIT_COMMIT
       value: $(tasks.clone-repository.results.commit)
+  workspaces:
+    - name: git-auth
+      optional: true
+    - name: netrc
+      optional: true
   tasks:
     - name: init
       params:
@@ -579,8 +547,40 @@ spec:
           operator: in
           values:
             - 'false'
-  workspaces:
-    - name: git-auth
-      optional: true
-    - name: netrc
-      optional: true
+  finally:
+    - name: slack-webhook-notification
+      params:
+        - name: message
+          value: |
+            :bangbang: PipelineRun name: $(context.pipelineRun.name) id: $(context.pipelineRun.uid) failed:
+            - git source: $(params.git-url)/commit/$(params.revision)
+            - output image: $(params.output-image)
+            - see details: https://konflux-ui.apps.stone-prd-rh01.pg1f.p1.openshiftapps.com/ns/$(context.pipelineRun.namespace)/applications/$(params.konflux-application-name)/pipelineruns/$(context.pipelineRun.name)
+        - name: secret-name
+          value: $(params.slack-webhook-url-secret-name)
+        - name: key-name
+          value: $(params.slack-webhook-url-secret-key)
+        - name: user-ids
+          value:
+            - $(params.slack-member-id)
+        - name: group-ids
+          value:
+            - $(params.slack-group-id)
+      taskRef:
+        params:
+          - name: bundle
+            value: quay.io/konflux-ci/tekton-catalog/task-slack-webhook-notification:0.1@sha256:55fdfbe3b4a565aa58fc76d6209a3b69832f43373ee6e33555bb69423a8b9ceb
+          - name: name
+            value: slack-webhook-notification
+          - name: kind
+            value: Task
+        resolver: bundles
+      when:
+        - input: $(tasks.status)
+          operator: in
+          values:
+            - "Failed"
+        - input: $(params.send-slack-notification)
+          operator: in
+          values:
+            - "true"
