@@ -235,7 +235,7 @@ spec:
           - name: url
             value: https://github.com/stolostron/konflux-build-catalog.git
           - name: revision
-            value: 3102ba58864a2a8b196fc1278ccfe55569f126b1
+            value: df3cad33bda6cc971959551561b974947c88fd02
           - name: pathInRepo
             value: tasks/fetch-product-metadata/fetch-product-metadata.yaml
         resolver: git
