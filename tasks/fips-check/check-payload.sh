@@ -4,6 +4,10 @@ set -euo pipefail
 
 # shellcheck disable=SC2153
 os="${PLATFORM%%/*}"
+# $PLATFORM can be of the form <os>-<flavor>/<arch>,
+# e.g. linux-d160-m2xlarge/arm64. Strip everything
+# after the first hyphen.
+os="${os%%-*}"
 arch="${PLATFORM#*/}"
 arch="${arch%%/*}"
 
