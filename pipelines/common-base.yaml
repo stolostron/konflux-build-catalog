@@ -399,7 +399,7 @@ spec:
           - name: url
             value: https://github.com/stolostron/konflux-build-catalog.git
           - name: revision
-            value: b8f9961b4646c5757b9cf6f962d987bffeebc697
+            value: f44f52f0d29d22e78eaa36824915bbaba173b44c
           - name: pathInRepo
             value: tasks/fips-check/fips-check.yaml
         resolver: git
