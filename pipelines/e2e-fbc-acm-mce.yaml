@@ -164,11 +164,17 @@ spec:
         - input: $(tasks.resolve-ocp-version.results.matches)
           operator: in
           values: ["true"]
+      params:
+        - name: secretRef
+          value: $(tasks.provision-cluster.results.secretRef)
       taskSpec:
+        params:
+          - name: secretRef
+            type: string
         volumes:
           - name: cluster-credentials
             secret:
-              secretName: $(tasks.provision-cluster.results.secretRef)
+              secretName: $(params.secretRef)
         steps:
           - name: setup
             image: quay.io/konflux-ci/konflux-test:latest
@@ -233,11 +239,17 @@ spec:
         - input: $(tasks.resolve-ocp-version.results.matches)
           operator: in
           values: ["true"]
+      params:
+        - name: secretRef
+          value: $(tasks.provision-cluster.results.secretRef)
       taskSpec:
+        params:
+          - name: secretRef
+            type: string
         volumes:
           - name: cluster-credentials
             secret:
-              secretName: $(tasks.provision-cluster.results.secretRef)
+              secretName: $(params.secretRef)
         steps:
           - name: deploy
             image: quay.io/konflux-ci/konflux-test:latest
@@ -375,13 +387,17 @@ spec:
       params:
         - name: acm_channel
           value: $(params.acm_channel)
+        - name: secretRef
+          value: $(tasks.provision-cluster.results.secretRef)
       taskSpec:
         params:
           - name: acm_channel
+          - name: secretRef
+            type: string
         volumes:
           - name: cluster-credentials
             secret:
-              secretName: $(tasks.provision-cluster.results.secretRef)
+              secretName: $(params.secretRef)
         steps:
           - name: install
             image: quay.io/konflux-ci/konflux-test:latest
@@ -436,11 +452,85 @@ spec:
               EOF
 
               # ---------------------------------------------------------------
-              # [2/8] Create Subscription for ACM
+              # [2/8] Install ACM operator (OLM-version-aware)
               # ---------------------------------------------------------------
-              echo "[2/8] Creating Subscription for '${ACM_PACKAGE}' on channel '${ACM_CHANNEL}'..."
+              echo "=== Detecting OLM version ==="
+              if [[ -z "${OPERATOR_CONDITION_NAME:-}" ]] && \
+                 oc get crd clusterextensions.olm.operatorframework.io >/dev/null 2>&1; then
+                OLM_VERSION="v1"
+              else
+                OLM_VERSION="v0"
+              fi
+              echo "OLM version: ${OLM_VERSION}"
 
-              cat <<EOF | oc apply -f -
+              if [[ "${OLM_VERSION}" == "v1" ]]; then
+                echo "[2/8] Installing ACM via ClusterExtension (OLM v1)..."
+
+                cat <<EOF | oc apply -f -
+              apiVersion: v1
+              kind: ServiceAccount
+              metadata:
+                name: acm-installer
+                namespace: ${MCH_NAMESPACE}
+              EOF
+
+                cat <<EOF | oc apply -f -
+              apiVersion: rbac.authorization.k8s.io/v1
+              kind: ClusterRoleBinding
+              metadata:
+                name: acm-installer-binding
+              roleRef:
+                apiGroup: rbac.authorization.k8s.io
+                kind: ClusterRole
+                name: cluster-admin
+              subjects:
+                - kind: ServiceAccount
+                  name: acm-installer
+                  namespace: ${MCH_NAMESPACE}
+              EOF
+
+                cat <<EOF | oc apply -f -
+              apiVersion: olm.operatorframework.io/v1
+              kind: ClusterExtension
+              metadata:
+                name: acm-operator
+              spec:
+                source:
+                  sourceType: Catalog
+                  catalog:
+                    packageName: ${ACM_PACKAGE}
+                    channels:
+                      - name: ${ACM_CHANNEL}
+                install:
+                  namespace: ${MCH_NAMESPACE}
+                  serviceAccount:
+                    name: acm-installer
+              EOF
+
+                echo "[3/8] Waiting for ClusterExtension 'acm-operator' to be Installed..."
+                timeout=600
+                interval=15
+                elapsed=0
+                while [[ ${elapsed} -lt ${timeout} ]]; do
+                  installed=$(oc get clusterextension acm-operator \
+                    -o jsonpath='{.status.conditions[?(@.type=="Installed")].status}' 2>/dev/null || echo "")
+                  if [[ "${installed}" == "True" ]]; then
+                    echo "  ClusterExtension acm-operator: Installed ✓"
+                    break
+                  fi
+                  echo "  Installed=${installed:-Unknown} (${elapsed}s/${timeout}s)"
+                  sleep "${interval}"
+                  elapsed=$((elapsed + interval))
+                done
+                if [[ ${elapsed} -ge ${timeout} ]]; then
+                  echo "ERROR: ClusterExtension acm-operator did not become Installed within ${timeout}s"
+                  oc get clusterextension acm-operator -o yaml
+                  exit 1
+                fi
+              else
+                echo "[2/8] Creating Subscription for '${ACM_PACKAGE}' on channel '${ACM_CHANNEL}' (OLM v0)..."
+
+                cat <<EOF | oc apply -f -
               apiVersion: operators.coreos.com/v1alpha1
               kind: Subscription
               metadata:
@@ -454,36 +544,37 @@ spec:
                 sourceNamespace: openshift-marketplace
               EOF
 
-              # ---------------------------------------------------------------
-              # [3/8] Wait for ACM operator CSV to reach Succeeded
-              # ---------------------------------------------------------------
-              echo "[3/8] Waiting for ACM operator CSV to reach 'Succeeded'..."
-              timeout=600
-              interval=15
-              elapsed=0
-              while [[ ${elapsed} -lt ${timeout} ]]; do
-                csv_name=$(oc get subscription acm-operator-subscription -n "${MCH_NAMESPACE}" \
-                  -o jsonpath='{.status.installedCSV}' 2>/dev/null || echo "")
-                if [[ -n "${csv_name}" ]]; then
-                  phase=$(oc get csv "${csv_name}" -n "${MCH_NAMESPACE}" \
-                    -o jsonpath='{.status.phase}' 2>/dev/null || echo "")
-                  if [[ "${phase}" == "Succeeded" ]]; then
-                    echo "  CSV '${csv_name}' phase: Succeeded ✓"
-                    break
+                # ---------------------------------------------------------------
+                # [3/8] Wait for ACM operator CSV to reach Succeeded
+                # ---------------------------------------------------------------
+                echo "[3/8] Waiting for ACM operator CSV to reach 'Succeeded'..."
+                timeout=600
+                interval=15
+                elapsed=0
+                while [[ ${elapsed} -lt ${timeout} ]]; do
+                  csv_name=$(oc get subscription acm-operator-subscription -n "${MCH_NAMESPACE}" \
+                    -o jsonpath='{.status.installedCSV}' 2>/dev/null || echo "")
+                  if [[ -n "${csv_name}" ]]; then
+                    phase=$(oc get csv "${csv_name}" -n "${MCH_NAMESPACE}" \
+                      -o jsonpath='{.status.phase}' 2>/dev/null || echo "")
+                    if [[ "${phase}" == "Succeeded" ]]; then
+                      echo "  CSV '${csv_name}' phase: Succeeded ✓"
+                      break
+                    fi
+                    echo "  CSV '${csv_name}' phase: ${phase} (${elapsed}s/${timeout}s)"
+                  else
+                    echo "  No CSV found yet (${elapsed}s/${timeout}s)"
                   fi
-                  echo "  CSV '${csv_name}' phase: ${phase} (${elapsed}s/${timeout}s)"
-                else
-                  echo "  No CSV found yet (${elapsed}s/${timeout}s)"
+                  sleep "${interval}"
+                  elapsed=$((elapsed + interval))
+                done
+                if [[ ${elapsed} -ge ${timeout} ]]; then
+                  echo "ERROR: ACM operator CSV did not reach Succeeded within ${timeout}s"
+                  oc get csv -n "${MCH_NAMESPACE}" -o yaml
+                  oc get sub -n "${MCH_NAMESPACE}" -o yaml
+                  oc get installplan -n "${MCH_NAMESPACE}" -o yaml
+                  exit 1
                 fi
-                sleep "${interval}"
-                elapsed=$((elapsed + interval))
-              done
-              if [[ ${elapsed} -ge ${timeout} ]]; then
-                echo "ERROR: ACM operator CSV did not reach Succeeded within ${timeout}s"
-                oc get csv -n "${MCH_NAMESPACE}" -o yaml
-                oc get sub -n "${MCH_NAMESPACE}" -o yaml
-                oc get installplan -n "${MCH_NAMESPACE}" -o yaml
-                exit 1
               fi
 
               # ---------------------------------------------------------------
@@ -617,13 +708,19 @@ spec:
         - input: $(tasks.resolve-ocp-version.results.matches)
           operator: in
           values: ["true"]
+      params:
+        - name: secretRef
+          value: $(tasks.provision-cluster.results.secretRef)
       taskSpec:
+        params:
+          - name: secretRef
+            type: string
         results:
           - name: TEST_OUTPUT
         volumes:
           - name: cluster-credentials
             secret:
-              secretName: $(tasks.provision-cluster.results.secretRef)
+              secretName: $(params.secretRef)
         steps:
           - name: run-tests
             image: quay.io/konflux-ci/konflux-test:latest
@@ -688,48 +785,60 @@ spec:
               fi
 
               # Test 5: No unhealthy pods in ACM namespace
-              # Uses containerStatuses to catch CrashLoopBackOff (phase stays Running)
+              # Uses containerStatuses + initContainerStatuses to catch CrashLoopBackOff
               TESTS=$((TESTS + 1))
-              bad_pods=$(oc get pods -n "${MCH_NAMESPACE}" -o json 2>/dev/null | \
-                jq -r '.items[] | select(
-                    .status.phase == "Failed" or
-                    ([.status.containerStatuses[]? |
-                       .state.waiting.reason? // "" |
-                       select(test("^(CrashLoopBackOff|ImagePullBackOff|ErrImagePull|CreateContainerConfigError|CreateContainerError|InvalidImageName)$"))
-                    ] | length) > 0
-                  ) | .metadata.name' 2>/dev/null || true)
-              bad_count=0
-              if [[ -n "${bad_pods}" ]]; then
-                bad_count=$(printf '%s\n' "${bad_pods}" | wc -l | tr -d ' ')
-              fi
-              if [[ ${bad_count} -eq 0 ]]; then
-                echo "PASS: All pods in ${MCH_NAMESPACE} are healthy"
-              else
-                echo "FAIL: ${bad_count} unhealthy pod(s) in ${MCH_NAMESPACE}: ${bad_pods}"
-                oc get pods -n "${MCH_NAMESPACE}"
+              pod_json=""
+              if ! pod_json=$(oc get pods -n "${MCH_NAMESPACE}" -o json 2>/dev/null); then
+                echo "ERROR: Failed to list pods in ${MCH_NAMESPACE}"
                 FAILURES=$((FAILURES + 1))
+              else
+                bad_pods=$(echo "${pod_json}" | \
+                  jq -r '.items[] | select(
+                      .status.phase == "Failed" or
+                      ([(.status.containerStatuses[]?, .status.initContainerStatuses[]?) |
+                         .state.waiting.reason? // "" |
+                         select(test("^(CrashLoopBackOff|ImagePullBackOff|ErrImagePull|CreateContainerConfigError|CreateContainerError|InvalidImageName)$"))
+                      ] | length) > 0
+                    ) | .metadata.name' 2>/dev/null || true)
+                bad_count=0
+                if [[ -n "${bad_pods}" ]]; then
+                  bad_count=$(printf '%s\n' "${bad_pods}" | wc -l | tr -d ' ')
+                fi
+                if [[ ${bad_count} -eq 0 ]]; then
+                  echo "PASS: All pods in ${MCH_NAMESPACE} are healthy"
+                else
+                  FAILURES=$((FAILURES + 1))
+                  echo "FAIL: ${bad_count} unhealthy pod(s) in ${MCH_NAMESPACE}: ${bad_pods}"
+                  oc get pods -n "${MCH_NAMESPACE}" || true
+                fi
               fi
 
               # Test 6: No unhealthy pods in MCE namespace
               TESTS=$((TESTS + 1))
-              bad_pods=$(oc get pods -n "${MCE_NAMESPACE}" -o json 2>/dev/null | \
-                jq -r '.items[] | select(
-                    .status.phase == "Failed" or
-                    ([.status.containerStatuses[]? |
-                       .state.waiting.reason? // "" |
-                       select(test("^(CrashLoopBackOff|ImagePullBackOff|ErrImagePull|CreateContainerConfigError|CreateContainerError|InvalidImageName)$"))
-                    ] | length) > 0
-                  ) | .metadata.name' 2>/dev/null || true)
-              bad_count=0
-              if [[ -n "${bad_pods}" ]]; then
-                bad_count=$(printf '%s\n' "${bad_pods}" | wc -l | tr -d ' ')
-              fi
-              if [[ ${bad_count} -eq 0 ]]; then
-                echo "PASS: All pods in ${MCE_NAMESPACE} are healthy"
-              else
-                echo "FAIL: ${bad_count} unhealthy pod(s) in ${MCE_NAMESPACE}: ${bad_pods}"
-                oc get pods -n "${MCE_NAMESPACE}"
+              pod_json=""
+              if ! pod_json=$(oc get pods -n "${MCE_NAMESPACE}" -o json 2>/dev/null); then
+                echo "ERROR: Failed to list pods in ${MCE_NAMESPACE}"
                 FAILURES=$((FAILURES + 1))
+              else
+                bad_pods=$(echo "${pod_json}" | \
+                  jq -r '.items[] | select(
+                      .status.phase == "Failed" or
+                      ([(.status.containerStatuses[]?, .status.initContainerStatuses[]?) |
+                         .state.waiting.reason? // "" |
+                         select(test("^(CrashLoopBackOff|ImagePullBackOff|ErrImagePull|CreateContainerConfigError|CreateContainerError|InvalidImageName)$"))
+                      ] | length) > 0
+                    ) | .metadata.name' 2>/dev/null || true)
+                bad_count=0
+                if [[ -n "${bad_pods}" ]]; then
+                  bad_count=$(printf '%s\n' "${bad_pods}" | wc -l | tr -d ' ')
+                fi
+                if [[ ${bad_count} -eq 0 ]]; then
+                  echo "PASS: All pods in ${MCE_NAMESPACE} are healthy"
+                else
+                  FAILURES=$((FAILURES + 1))
+                  echo "FAIL: ${bad_count} unhealthy pod(s) in ${MCE_NAMESPACE}: ${bad_pods}"
+                  oc get pods -n "${MCE_NAMESPACE}" || true
+                fi
               fi
 
               # --- Summary ---
@@ -792,11 +901,17 @@ spec:
         - input: $(tasks.status)
           operator: in
           values: ["Failed"]
+      params:
+        - name: secretRef
+          value: $(tasks.provision-cluster.results.secretRef)
       taskSpec:
+        params:
+          - name: secretRef
+            type: string
         volumes:
           - name: cluster-credentials
             secret:
-              secretName: $(tasks.provision-cluster.results.secretRef)
+              secretName: $(params.secretRef)
         steps:
           - name: gather
             image: quay.io/konflux-ci/konflux-test:latest
